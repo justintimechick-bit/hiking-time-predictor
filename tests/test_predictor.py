@@ -235,3 +235,39 @@ def test_negative_held_out_segment_disqualifies_candidate(training_data, monkeyp
     monkeypatch.setattr(predictor, "evaluate_models", with_invalid_prediction)
     artifact = train_predictor(*training_data)
     assert artifact.model_name != "B"
+
+
+@pytest.mark.parametrize("count", [2, 3, 9])
+def test_personal_policy_uses_own_hikes_without_validation_threshold(training_data, count):
+    segments, summary = training_data
+    artifact = train_predictor(segments.iloc[:3 * count], summary, require_validation=False)
+    assert artifact.selected and artifact.estimator is not None
+    assert artifact.evaluation["policy"] == "personal"
+    assert artifact.evaluation["eligible_hikes"] == count
+    result = forecast_route(manual_route(1.2, 100, 50, "day_hike").segments, artifact)
+    assert result.label == MODEL_LABELS[artifact.model_name]
+    assert result.experimental_minutes is None
+    # The strict coursework policy is unchanged for the same data.
+    assert not train_predictor(segments.iloc[:3 * count], summary).selected
+
+
+def test_personal_policy_still_rejects_single_hike_and_reports_rule_comparison(training_data):
+    segments, summary = training_data
+    one = segments.loc[segments.hike_id.eq("synthetic-0")]
+    assert not train_predictor(one, summary, require_validation=False).selected
+    segments[TARGET] = naismith_minutes(segments)
+    summary = segments.groupby("hike_id")[[*GEOMETRY, TARGET]].sum().reset_index()
+    summary["quality_flags"], summary["unknown_time_min"] = "", 0
+    artifact = train_predictor(segments, summary, require_validation=False)
+    assert artifact.selected  # no longer has to beat the rule to be used
+    assert {row["model"] for row in artifact.evaluation["whole_hike_metrics"]} >= {MODEL_LABELS["B"]}
+
+
+def test_personal_policy_route_range_covers_every_eligible_hike(training_data):
+    segments, summary = training_data
+    segments.loc[segments.hike_id.isin([f"synthetic-{i}" for i in range(4)])
+                 & segments.segment_index.eq(0), "quality_flags"] = "recording_gap"
+    strict = train_predictor(segments, summary)
+    personal = train_predictor(segments, summary, require_validation=False)
+    assert personal.route_ranges["distance_miles"][0] <= strict.route_ranges["distance_miles"][0]
+    assert personal.route_ranges["distance_miles"][1] >= strict.route_ranges["distance_miles"][1]

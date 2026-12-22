@@ -15,7 +15,7 @@ from .ui_account import settings_page
 from .ui_dashboard import dashboard
 from .ui_format import RULE_DEFINITION, RULE_NAME
 from .ui_history import history_page, select_all_training, training_selection  # noqa: F401 (public API)
-from .ui_models import models_page
+from .ui_models import handle_pace_update, models_page
 from .ui_nav import CONTEXT_KEY, PAGES_KEY, SPEC, arrived, build_pages, context, show_flash
 from .ui_plan import trail_page
 from .web_components import design
@@ -119,8 +119,8 @@ def landing(config=None, message=None):
                 st.metric('Estimated total trip', '4 hr 36 min', label_visibility='collapsed')
                 st.caption('4 hr 14 min moving + 22 min breaks · start 8:00 AM, back around 12:36 PM · '
                            'about 5 hr before sunset')
-            st.caption(f'No history yet? You still get an estimate from the {RULE_NAME} ({RULE_DEFINITION}) '
-                       'until your own hikes are enough to learn from.')
+            st.caption(f'No history yet? You still get an estimate from the {RULE_NAME} ({RULE_DEFINITION}). '
+                       'Add two of your own hikes and estimates switch to your pace.')
             if getattr(config, 'auth_mode', 'service') == 'streamlit':
                 st.caption('For your security, refreshing or closing this tab signs you out. Your saved hikes are kept.')
 
@@ -208,10 +208,11 @@ def main():
         current = next((key for key, value in pages.items() if value.url_path == page.url_path), 'home')
         st.set_page_config(page_title=f'{SPEC[current].title} · Hiking Time')
         arrived(current)
+        handle_pace_update(repo, codec)  # Reruns with fresh models on success.
         show_flash()
         if model_error and current not in ('plan', 'pace'):
-            st.warning('Your saved pace model couldn\'t be verified. Retrain on My pace; your hikes and settings '
-                       'are safe.', icon=':material/gpp_bad:')
+            st.warning('Your saved pace model couldn\'t be verified. Select Update my pace on My pace; your hikes '
+                       'and settings are safe.', icon=':material/gpp_bad:')
         page.run()
     except ValueError as error:
         st.error(str(error))

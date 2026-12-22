@@ -6,28 +6,27 @@ from .model_status import break_status, is_stale, moving_status, rule_bias_sente
 from .personal_hiking import snapshot_fingerprint
 from .ui_format import (DIRECTION_LABELS, HIKE_TYPE_LABELS, RULE_DEFINITION, RULE_NAME, feet, friendly_date,
                         md_escape, method_name, miles, pace, relative_day)
-from .ui_nav import nav_button
+from .ui_nav import nav_button, update_pace_button
 from .web_charts import pace_vs_rule_figure
 from .web_components import duration, plot
 
 
-def status_card(mstatus, stale, models, selected, *, key_prefix):
-    """Badge, plain-language status and the next model action. Shared by Dashboard and My hikes."""
-    with st.container(border=True):
+def status_card(mstatus, stale, models, selected, *, key_prefix, bstatus=None):
+    """Badge, plain-language status and the one next action, done in place."""
+    with st.container(border=True, height='stretch'):
         st.badge(mstatus.badge, icon=mstatus.icon, color=mstatus.color)
         st.markdown(mstatus.headline)
         if mstatus.detail:
             st.caption(mstatus.detail)
-        if mstatus.show_progress and models:
-            st.progress(mstatus.progress, text=f'{mstatus.verified} of {mstatus.minimum} complete test hikes')
+        if bstatus is not None and models:
+            st.caption(f':material/local_cafe: Breaks: {bstatus.headline}')
         if stale:
-            st.warning('Your hikes or selections changed since your pace model was last trained. '
-                       'Retrain so estimates include them.', icon=':material/update:')
-            nav_button('Go to My pace to retrain', f'{key_prefix}_retrain', 'pace', type='primary', icon=':material/sync:')
+            st.warning('Your hikes or selections changed since your pace was last updated.',
+                       icon=':material/update:')
+            update_pace_button('Update my pace', f'{key_prefix}_retrain')
         elif not models and selected:
-            nav_button('Train my pace model', f'{key_prefix}_train', 'pace', type='primary',
-                       icon=':material/model_training:')
-        elif not models and key_prefix == 'home':
+            update_pace_button(f'Learn my pace from {selected} hike{"s" if selected != 1 else ""}', f'{key_prefix}_train')
+        elif not models:
             nav_button('Choose hikes to learn from', f'{key_prefix}_choose', 'hikes', icon=':material/checklist:')
 
 
@@ -42,8 +41,8 @@ def _getting_started(selected, total):
             st.caption('GPX files with timestamps, exported from Strava, Garmin, AllTrails or any GPS watch.')
             nav_button('Add hikes', 'home_add_hikes', 'hikes', type='primary', icon=':material/upload_file:')
         with steps[1]:
-            st.markdown('<span class="step-number">2</span>**Train your pace model**', unsafe_allow_html=True)
-            st.caption('One click once your hikes are in. It takes a few seconds.')
+            st.markdown('<span class="step-number">2</span>**Your pace is learned**', unsafe_allow_html=True)
+            st.caption('Automatically, a few seconds after you add hikes. Two hikes are enough to start.')
         with steps[2]:
             st.markdown('<span class="step-number">3</span>**Plan a hike**', unsafe_allow_html=True)
             st.caption(f'Works right now with the {RULE_NAME} ({RULE_DEFINITION}). '
@@ -133,7 +132,7 @@ def _rule_comparison(frame, tz, mstatus):
     plot(pace_vs_rule_figure(valid), 'dashboard_distance')
     note = rule_bias_sentence(mstatus)
     st.caption('Each dot is one of your recordings. Dots below the dashed line are hikes where you were '
-               'faster than the rule. ' + (note or 'Descriptive only: your pace model is tested separately on My pace.'))
+               'faster than the rule.' + (f' {note}' if note else ''))
 
 
 def _stops(snapshot, ids, breaks, models):
@@ -148,7 +147,7 @@ def _stops(snapshot, ids, breaks, models):
     rate = getattr(breaks, 'minutes_per_mile', None) if models else None
     columns[2].metric('Stopped time per mile', f'{rate:.1f} min' if rate is not None else '—', border=True,
                       help='Your average stopped time per mile, including short pauses and unclear GPS time. '
-                           'Appears after you train your pace model.')
+                           'Appears once your pace has been learned.')
 
 
 def _recent(frame, tz):
@@ -188,10 +187,7 @@ def dashboard(repo, models, *, artifact=None, breaks=None, profile=None):
         st.write('Upload a route and see how long it will take at your pace, including breaks and when you\'ll be back.')
         nav_button('Plan a hike', 'home_plan', 'plan', type='primary', icon=':material/route:', width='stretch')
     with status_col:
-        status_card(mstatus, stale, models, selected, key_prefix='home')
-        bstatus = break_status(breaks, models)
-        if models:
-            st.caption(f'Breaks: {bstatus.headline}')
+        status_card(mstatus, stale, models, selected, key_prefix='home', bstatus=break_status(breaks, models))
     _saved_plans(repo.predictions(), tz)
     frame = pd.DataFrame(hikes)
     for column in ('distance_miles', 'moving_time_min', 'elevation_gain_ft'):

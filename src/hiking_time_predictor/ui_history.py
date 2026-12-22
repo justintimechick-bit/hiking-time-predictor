@@ -12,7 +12,7 @@ from .model_status import is_stale, selection_counts
 from .personal_hiking import preview_recording, save_recording, snapshot_fingerprint, validate_break_edits
 from .ui_format import (CLASSIFICATION_LABELS, HIKE_TYPE_LABELS, clock, feet, flag_labels, friendly_date,
                         humanize_filename, md_escape, miles, pace, parse_time, safe_filename)
-from .ui_nav import flash, nav_button
+from .ui_nav import flash, nav_button, request_pace_update, update_pace_button
 from .web_charts import history_elevation_figure, history_pace_figure, recording_map
 from .web_components import duration, plot
 from .web_upload import GPX_UPLOAD_TYPES
@@ -61,12 +61,7 @@ def _import_result():
     message = f"Added {result['saved']} hike{'s' if result['saved'] != 1 else ''} to your history."
     if result['skipped']:
         message += f" {result['skipped']} {'was' if result['skipped'] == 1 else 'were'} already there and skipped."
-    with st.container(border=True):
-        st.success(message, icon=':material/check_circle:')
-        if result['saved']:
-            st.write('Next, train your pace model so estimates include these hikes.')
-            nav_button('Train my pace model', 'history_train_next', 'pace', type='primary',
-                       icon=':material/model_training:')
+    st.success(message, icon=':material/check_circle:')
 
 
 def _import_section(repo, existing, profile):
@@ -155,7 +150,8 @@ def _review_previews(repo, previews, existing):
                 st.markdown(' '.join(badges))
             st.checkbox('Use to learn my pace', value=not duplicate, key='eligible_' + preview.id,
                         disabled=bool(duplicate),
-                        help='You can change this later on My hikes. Quality checks still apply when training.')
+                        help='You can change this later on My hikes. Sections with GPS problems are left out '
+                             'automatically.')
     new = len(previews) - duplicates
     label = f"Add {new} hike{'s' if new != 1 else ''} to my account" if new else 'Nothing new to add'
     if st.button(label, key='confirm_import', type='primary', disabled=not new, icon=':material/add_circle:'):
@@ -184,6 +180,8 @@ def _confirm_import(repo, previews):
     st.session_state['history_upload_n'] = st.session_state.get('history_upload_n', 0) + 1
     st.session_state.pop('history_upload_key', None)
     st.session_state['history_import_result'] = {'saved': saved, 'skipped': skipped}
+    if saved:
+        request_pace_update()
     st.rerun()
 
 
@@ -201,8 +199,8 @@ def training_selection(repo, hikes, *, models=None):
     st.session_state['training_select_all'] = bool(selectable) and all(
         st.session_state['training_' + h['id']] for h in selectable)
     st.subheader('Your hikes')
-    st.caption('Checked hikes are used to learn your pace. Changes save automatically and apply the next time you '
-               'train on My pace.')
+    st.caption('Checked hikes are used to learn your pace. Uncheck any that don\'t reflect how you usually hike, '
+               'such as a hike with kids or an injury.')
     with st.container(horizontal=True, vertical_alignment='center'):
         st.checkbox('Use all my hikes', key='training_select_all', disabled=not selectable,
                     on_change=select_all_training, args=([h['id'] for h in selectable],))
@@ -232,12 +230,12 @@ def training_selection(repo, hikes, *, models=None):
             st.toast(f'Saved training choices for {len(changed)} hikes.', icon=':material/check:')
     if models is not None:
         stale = is_stale(models, snapshot_fingerprint(repo.snapshot())) if models else False
-        if stale or (not models and selected):
-            with st.container(border=True):
-                st.write('Your hikes or selections changed since your pace model was last trained.' if stale
-                         else f'{selected} hike{"s are" if selected != 1 else " is"} ready to learn from.')
-                nav_button('Go to My pace to retrain' if stale else 'Go to My pace to train', 'history_train', 'pace',
-                           type='primary', icon=':material/model_training:')
+        if (stale or not models) and selected:
+            with st.container(border=True, horizontal=True, vertical_alignment='center'):
+                st.markdown(':material/update: Your selection changed since your pace was last updated.' if stale
+                            else f'{selected} hike{"s are" if selected != 1 else " is"} ready to learn from.',
+                            width='stretch')
+                update_pace_button('Update my pace', 'history_train')
 
 
 def _empty_state():
@@ -247,7 +245,7 @@ def _empty_state():
                  'the app learns your pace and how long you usually rest.')
         st.markdown('1. Export a GPX file from Strava, Garmin or another app.\n'
                     '2. Add it above and check the details.\n'
-                    '3. Train your pace model on My pace.\n'
+                    '3. Your pace is learned automatically, in a few seconds.\n'
                     '4. Plan a trail on Plan a hike.')
         st.caption('Plan a hike already works today, using the standard hiking rule.')
         nav_button('Plan a hike now', 'history_plan_now', 'plan', icon=':material/route:')
@@ -316,7 +314,7 @@ def _review_stops(repo, hike, stops):
     st.write(f"We found {len(stops)} stop{'s' if len(stops) != 1 else ''}; {len(rests)} count as rest breaks "
              f"({duration(rests.duration_minutes.sum())}). Fix any the GPS got wrong.")
     st.caption(f'Only rest breaks of {config.min_break_minutes:g}–{config.max_break_minutes:g} min shape your '
-               'break count and typical break length. Changes apply the next time you train on My pace.')
+               'break count and typical break length. Saving updates your pace.')
     version = st.session_state.get('break_review_n', 0)
     edited = st.data_editor(
         stops, key=f"break_review_{hike['id']}_{version}", hide_index=True, width='stretch',
@@ -351,7 +349,9 @@ def _review_stops(repo, hike, stops):
             st.error(private_request_message(error))
             return
         st.session_state['break_review_n'] = version + 1
-        flash(f"Saved {count} stop correction{'s' if count != 1 else ''}. Retrain on My pace to use them.")
+        flash(f"Saved {count} stop correction{'s' if count != 1 else ''}.")
+        if hike.get('training_enabled'):
+            request_pace_update()
         st.rerun()
 
 
@@ -367,7 +367,7 @@ def _close_delete():
 def _confirm_delete(repo, hike):
     st.markdown(f"**{md_escape(hike['name'])}**  \n{_meta(hike, st.context.timezone)}")
     st.write('This permanently removes the recording, its original GPX file and its detected stops from your '
-             'account. Your current pace model doesn\'t change until you retrain.')
+             'account. Your pace is then updated without it.')
     cancel, confirm = st.columns(2)
     if cancel.button('Cancel', key='delete_cancel', width='stretch'):
         _close_delete()
@@ -382,6 +382,8 @@ def _confirm_delete(repo, hike):
         for key in ('history_delete_hike', 'history_detail_hike_id', 'activity_detail'):
             st.session_state.pop(key, None)
         flash(f"Deleted {md_escape(hike['name'])}.", icon=':material/delete:')
+        if hike.get('training_enabled'):
+            request_pace_update()
         st.rerun()
 
 

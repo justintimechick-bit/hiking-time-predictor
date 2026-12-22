@@ -45,12 +45,19 @@ def _ranges(frame):
             for name in GEOMETRY} if not frame.empty else {}
 
 
-def train_predictor(segments, summary=None, config=None):
+def train_predictor(segments, summary=None, config=None, *, require_validation=True):
     """Use identical hike-grouped folds/cohorts for every candidate and baseline.
 
-    Promote the best whole-hike MAE only with ten verified complete held-out
-    hikes, a lower MAE than Naismith, and valid held-out segment predictions.
-    Otherwise retain the best evaluated segment model as experimental only.
+    require_validation=True (the offline coursework policy): promote the best
+    whole-hike MAE only with ten verified complete held-out hikes, a lower MAE
+    than Naismith, and valid held-out segment predictions. Otherwise retain the
+    best evaluated segment model as experimental only.
+
+    require_validation=False (the personal web app policy): a hiker's own past
+    hikes are the evidence, so the best valid regression is used as soon as two
+    eligible hikes exist. Leave-one-hike-out evaluation still runs, to choose
+    between candidates, to reject invalid fits and to report accuracy, but it
+    no longer gates whether the hiker's own data is used.
     """
     config = config or ImportConfig()
     if summary is not None:
@@ -81,7 +88,8 @@ def train_predictor(segments, summary=None, config=None):
     # Only verified complete hikes establish a route-total training range.
     artifact.evaluation = {"eligible_hikes": int(cohort.hike_id.nunique()),
                            "eligible_segments": len(cohort), "model_c_status": c_reason,
-                           "minimum_validation_hikes": MIN_VALIDATION_HIKES}
+                           "minimum_validation_hikes": MIN_VALIDATION_HIKES,
+                           "policy": "validated" if require_validation else "personal"}
     if cohort.hike_id.nunique() < 2:
         artifact.reason = "Fewer than two eligible independent hikes; no evaluated regression is available."
         return artifact
@@ -93,7 +101,9 @@ def train_predictor(segments, summary=None, config=None):
     whole_scores = error_metrics(whole)
     whole_hikes = int(whole.hike_id.nunique())
     complete_ids = whole.hike_id.unique()
-    artifact.route_ranges = _ranges(cohort.loc[cohort.hike_id.isin(complete_ids)]
+    # Personal policy: every eligible hike shows the size of trip the hiker has done.
+    range_ids = complete_ids if require_validation else cohort.hike_id.unique()
+    artifact.route_ranges = _ranges(cohort.loc[cohort.hike_id.isin(range_ids)]
                                     .groupby("hike_id")[GEOMETRY].sum())
     artifact.evaluation.update({"method": evaluation.method, "verified_held_out_hikes": whole_hikes,
                                 "segment_metrics": segment_scores.to_dict("records"),
@@ -113,7 +123,12 @@ def train_predictor(segments, summary=None, config=None):
     name = next(name for name, label in MODEL_LABELS.items() if label == best.model)
     artifact.model_name = name
     artifact.estimator = fit_model(cohort, name)
-    if whole_hikes < MIN_VALIDATION_HIKES:
+    if not require_validation:
+        hikes = int(cohort.hike_id.nunique())
+        artifact.selected = True
+        artifact.reason = (f"{best.model} predicted your past hikes most accurately (each predicted from the "
+                           f"others) and is fitted to all {hikes} eligible hikes.")
+    elif whole_hikes < MIN_VALIDATION_HIKES:
         noun = "hike" if whole_hikes == 1 else "hikes"
         artifact.reason = (f"Only {whole_hikes} verified complete held-out {noun}; at least "
                            f"{MIN_VALIDATION_HIKES} are required to select a route predictor.")

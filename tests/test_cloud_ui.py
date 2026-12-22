@@ -146,7 +146,7 @@ def test_history_selections_are_used_when_training_after_page_navigation(history
     assert not history_repo.models()
 
     goto(app, 'My pace')
-    assert app.button(key='train_models').label == 'Train my pace model'
+    assert app.button(key='train_models').label == 'Update my pace'
     app.button(key='train_models').click().run()
     assert not app.exception and not app.error
     active = [r for r in history_repo.models() if r['is_active']]

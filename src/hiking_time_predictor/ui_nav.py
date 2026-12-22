@@ -70,14 +70,30 @@ def nav_button(label, key, target, *, type='secondary', icon=None, width='conten
 
 def flash(message, icon=':material/check_circle:'):
     """Queue a toast for the next run (a toast emitted right before st.rerun() is lost)."""
-    st.session_state[FLASH_KEY] = (message, icon)
+    st.session_state[FLASH_KEY] = [*st.session_state.get(FLASH_KEY, ()), (message, icon)]
 
 
 def show_flash():
-    pending = st.session_state.pop(FLASH_KEY, None)
-    if pending:
-        st.toast(pending[0], icon=pending[1], duration='long')
+    for message, icon in st.session_state.pop(FLASH_KEY, ()):
+        st.toast(message, icon=icon, duration='long')
 
 
 def context():
     return st.session_state[CONTEXT_KEY]
+
+
+UPDATE_KEY = '_update_pace'
+
+
+def request_pace_update():
+    """Ask main() to relearn the hiker's pace at the start of the next run (callback- and dialog-safe)."""
+    st.session_state[UPDATE_KEY] = True
+
+
+def take_pace_update_request():
+    return bool(st.session_state.pop(UPDATE_KEY, False))
+
+
+def update_pace_button(label, key, *, type='primary', disabled=False, help=None):
+    return st.button(label, key=key, type=type, icon=':material/sync:', disabled=disabled, help=help,
+                     on_click=request_pace_update)

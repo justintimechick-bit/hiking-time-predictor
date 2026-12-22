@@ -189,3 +189,13 @@ def test_existing_uploads_without_ordinary_break_coverage_can_train_and_predict(
     assert stats['total_minutes'] == pytest.approx(stats['moving_minutes'] + 11)
     assert trip_statistics(prediction)['total_minutes'] == stats['moving_minutes']
     assert any('unmeasured movement' in warning for warning in prediction.break_forecast.warnings)
+
+
+def test_models_saved_under_the_validation_policy_are_used_after_upgrade():
+    from dataclasses import replace
+    from hiking_time_predictor.personal_hiking import apply_personal_policy
+    from hiking_time_predictor.predictor import ModelArtifact
+    legacy = ModelArtifact(estimator=object(), model_name='B', selected=False, reason='Only 3 verified complete held-out hikes')
+    upgraded = apply_personal_policy(replace(legacy))
+    assert upgraded.selected and 'fitted to your past hikes' in upgraded.reason
+    assert not apply_personal_policy(ModelArtifact()).selected  # nothing fitted: stays on the rule

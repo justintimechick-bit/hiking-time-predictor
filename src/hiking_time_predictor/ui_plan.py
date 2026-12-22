@@ -236,23 +236,19 @@ def _basis(prediction, breaks, artifact, models, mstatus, stats, include):
     forecast = prediction.forecast
     selected = prediction.artifact.selected and forecast.experimental_minutes is None
     if selected:
-        st.badge('Your pace model', icon=':material/person_pin_circle:', color='green')
-        text = f'Moving time from your pace model ({method_name(forecast.label).split("(")[-1].rstrip(")")}).'
+        st.badge('Your pace', icon=':material/person_pin_circle:', color='green')
+        hikes = f' from {mstatus.hikes} past hike{"s" if mstatus.hikes != 1 else ""}' if mstatus.hikes else ''
+        text = f'Moving time from your own pace{hikes} ({method_name(forecast.label).split("(")[-1].rstrip(")")}).'
         if mstatus.personal_mae is not None:
             text += f' On your past hikes it was off by about {mstatus.personal_mae:.0f} min on average.'
         st.caption(text)
     else:
         st.badge('Standard hiking rule', icon=':material/straighten:', color='gray')
         st.caption(f'Moving time uses the {RULE_NAME}: {RULE_DEFINITION}.')
-        if forecast.experimental_minutes is not None:
-            delta = forecast.experimental_minutes - forecast.moving_minutes
-            word = 'faster' if delta < 0 else 'slower'
-            st.markdown(f'Your pace model, still learning, suggests **{duration(forecast.experimental_minutes)} '
-                        f'moving** ({duration(abs(delta))} {word}). It takes over once it has been tested on '
-                        f'{mstatus.minimum} complete hikes.')
-            st.progress(mstatus.progress, text=f'{mstatus.verified} of {mstatus.minimum} complete test hikes')
+        if models and mstatus.state != 'personal':
+            st.caption(mstatus.headline)
         elif not models:
-            st.caption('Add hikes you\'ve recorded and train your pace model to get estimates based on how you hike.')
+            st.caption('Add hikes you\'ve recorded to get estimates based on how you hike.')
             nav_button('Personalize with my hikes', 'plan_personalize', 'hikes', type='tertiary',
                        icon=':material/arrow_forward:')
     forecast_breaks = prediction.break_forecast
@@ -345,15 +341,17 @@ def _details(route, prediction, stats, breaks, direction, start, route_key):
         if stats['break_override_active']:
             st.caption(f"You set custom breaks of {duration(stats['break_minutes'])}.")
     if prediction.forecast.experimental_minutes is not None or prediction.artifact.selected:
-        with st.expander('Compare estimates', icon=':material/compare_arrows:'):
+        with st.expander('Compare with the standard hiking rule', icon=':material/compare_arrows:'):
             columns = st.columns(2)
-            if prediction.forecast.experimental_minutes is not None:
-                columns[0].metric('Your pace model (preview)', duration(prediction.forecast.experimental_minutes))
-            else:
-                columns[0].metric('Your pace model', duration(prediction.forecast.moving_minutes))
+            mine = prediction.forecast.experimental_minutes or prediction.forecast.moving_minutes
+            columns[0].metric('Your pace', duration(mine))
             columns[1].metric('Standard hiking rule', duration(stats['naismith_minutes']))
-            st.caption('Moving time only. The CSV keeps both: predicted_time_min is the estimate shown above and '
-                       'regression_time_min is your pace model\'s preview.')
+            gap = stats['naismith_minutes'] - mine
+            if abs(gap) >= 1:
+                st.write(f"At your pace you\'re about {duration(abs(gap))} {'faster' if gap > 0 else 'slower'} "
+                         'than the rule on this route.')
+            st.caption('Moving time only. In the CSV, predicted_time_min is the estimate shown above and '
+                       'naismith_time_min is the standard hiking rule.')
     with st.expander('Segment-by-segment breakdown', icon=':material/stacked_line_chart:'):
         plot(time_along_route_figure(prediction, start), 'time_along')
         st.caption('Estimated moving time along the route' + (', shown as clock time from your start.' if start else '.'))
@@ -372,7 +370,7 @@ def trail_page(repo, artifact, breaks, models, *, profile=None, model_error=None
     st.title('Plan a hike')
     st.caption('Upload a route to see how long it will take you: moving time, breaks, and when you\'ll be back.')
     if model_error:
-        st.error("Your saved pace model couldn't be verified, so predictions are paused. Retrain on My pace.",
+        st.error("Your saved pace model couldn't be verified, so predictions are paused. Update your pace on My pace.",
                  icon=':material/gpp_bad:')
         st.caption(model_error)
         nav_button('Go to My pace', 'plan_fix_model', 'pace', type='primary')

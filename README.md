@@ -61,8 +61,8 @@ single host, not Community Cloud.
 The signed-in app uses top navigation (it collapses into a menu on phones):
 
 - **Dashboard:** first-run checklist for new accounts; otherwise a "Plan a hike"
-  shortcut, pace-model status (including progress toward 10 complete test hikes
-  and an out-of-date warning), saved trip plans, hiking stats and recent hikes.
+  shortcut, which estimate is in use (with an in-place **Update my pace** button
+  when hikes or selections change), saved trip plans, hiking stats and recent hikes.
 - **Plan a hike:** upload a planned GPX and the estimate appears immediately.
   Choose hike type, one way or out and back, and break time (your usual, custom
   or none). An optional start time adds "back around", turnaround and
@@ -71,10 +71,13 @@ The signed-in app uses top navigation (it collapses into a menu on phones):
 - **My hikes:** add GPX recordings (previewed as soon as they're chosen, with
   duplicates flagged), choose which hikes train your pace model, and open a hike
   for its map, elevation, pace and detected stops. Stop labels can be corrected
-  there, and a hike can be deleted after a confirmation dialog.
-- **My pace:** explicitly train or retrain the moving-time and break models, see
+  there, and a hike can be deleted after a confirmation dialog. Adding hikes,
+  saving stop corrections and deleting a hike update your pace automatically.
+- **My pace:** update the moving-time and break models on demand, see
   in plain language which estimate is in use and how accurate it was on your own
-  hikes, with technical evaluation details tucked away.
+  hikes, with technical evaluation details tucked away. Your own pace is used as
+  soon as two of your hikes pass the GPS quality checks; until then estimates
+  use the standard hiking rule.
 - **Account:** sign-out, preferences, private data export, confirmed
   data/account deletion, and the owner-only legacy import.
 
