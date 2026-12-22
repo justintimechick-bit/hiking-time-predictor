@@ -175,6 +175,8 @@ def test_plan_predicts_on_upload_with_break_modes_start_time_and_save(signed_in)
     app.time_input(key='trail_start').set_value(time(8, 0)).run()
     assert not app.exception
     assert _metric(app, 'Back around').endswith('AM')
+    card = next(b for b in app.get('download_button') if b.proto.label == 'Trail card for your phone (PDF)')
+    assert card.proto.type == 'primary'
 
     app.segmented_control(key='trail_direction').set_value('out-and-back').run()
     assert app.session_state['prediction'] is not prediction  # route settings re-predict automatically
@@ -187,6 +189,27 @@ def test_plan_predicts_on_upload_with_break_modes_start_time_and_save(signed_in)
     assert row['predicted_break_time_min'] == 0  # breaks explicitly excluded
     assert row['details']['planned_start'].startswith(date.today().isoformat())
     assert app.button(key='save_plan').disabled and app.button(key='save_plan').label == 'Saved'
+
+
+def test_plan_trail_card_download_builds_a_pdf_from_the_shown_plan(signed_in, monkeypatch):
+    import streamlit
+    built = []
+    original = streamlit.download_button
+
+    def eager(label, data, *args, **kwargs):  # AppTest never runs deferred downloads; run them here
+        if callable(data):
+            data = data()
+            built.append((label, data))
+        return original(label, data, *args, **kwargs)
+    monkeypatch.setattr(streamlit, 'download_button', eager)
+    app = AppTest.from_file(APP, default_timeout=30).run()
+    goto(app, 'Plan a hike')
+    app.file_uploader(key='planned_gpx').set_value(('ridge.gpx', PLANNED, 'application/gpx+xml')).run()
+    app.time_input(key='trail_start').set_value(time(8, 0)).run()
+    assert not app.exception and not app.error
+    label, pdf = built[-1]
+    assert label == 'Trail card for your phone (PDF)' and pdf.startswith(b'%PDF')
+    assert b'Ridge *bold* [link]' in pdf  # raw name in metadata, no Markdown escaping
 
 
 def test_plan_remembers_route_across_pages_and_clears(signed_in):

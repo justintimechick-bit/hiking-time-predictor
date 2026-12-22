@@ -10,8 +10,9 @@ from .cloud_repository import private_request_message
 from .gpx import FEET_PER_METER, distance_meters
 from .model_status import moving_status
 from .solar import sunset
+from .trail_card import trail_card_pdf
 from .ui_format import (DIRECTION_LABELS, HIKE_TYPE_LABELS, RULE_DEFINITION, RULE_NAME, clock, feet,
-                        humanize_note, md_escape, method_name, miles, pace, route_extremes)
+                        humanize_note, md_escape, method_name, miles, pace, route_extremes, safe_filename)
 from .ui_nav import flash, nav_button
 from .web_charts import elevation_figure, segment_csv, segment_figure, time_along_route_figure, trail_map
 from .web_components import duration, plot
@@ -198,7 +199,35 @@ def _save(repo, row, save_key):
     st.rerun()
 
 
-def _actions(repo, route, prediction, stats, models, hike_type, direction, include, override, facts, start):
+def _basis_lines(prediction, breaks, mstatus, stats, include):
+    """The estimate basis from _basis, as plain sentences for the trail card."""
+    forecast = prediction.forecast
+    if prediction.artifact.selected and forecast.experimental_minutes is None:
+        hikes = f' from {mstatus.hikes} past hike{"s" if mstatus.hikes != 1 else ""}' if mstatus.hikes else ''
+        line = f'Moving time uses your own pace{hikes}.'
+        if mstatus.personal_mae is not None:
+            line += f' On your past hikes it was off by about {mstatus.personal_mae:.0f} min on average.'
+    else:
+        line = f'Moving time uses the {RULE_NAME}: {RULE_DEFINITION}.'
+    lines = [line]
+    if not include:
+        lines.append('Breaks are not included.')
+    elif stats['break_override_active']:
+        lines.append(f"Breaks are your custom {duration(stats['break_minutes'])}.")
+    elif stats['break_estimate_available']:
+        hikes = getattr(breaks, 'training_hikes', 0)
+        lines.append(f'Breaks are your usual stopped time from {hikes} recorded hike{"s" if hikes != 1 else ""}.')
+    else:
+        lines.append('Breaks aren\'t included yet: there\'s no break history to learn from.')
+    return lines
+
+
+def _notes(route, prediction):
+    return list(dict.fromkeys(humanize_note(n) for n in dict.fromkeys([*route.notes, *prediction.forecast.warnings])))
+
+
+def _actions(repo, route, prediction, stats, models, hike_type, direction, include, override, facts, start,
+             trail_card):
     report = {'route_name': route.name, 'method': prediction.forecast.label, 'hike_type': hike_type,
               'direction': direction, **stats,
               'model_versions': [{'id': r['id'], 'type': r['model_type'], 'trained_at': r['trained_at']} for r in models]}
@@ -219,6 +248,12 @@ def _actions(repo, route, prediction, stats, models, hike_type, direction, inclu
         clicked = st.button('Saved' if saved else 'Save to my plans', key='save_plan', type='primary', disabled=saved,
                             icon=':material/bookmark_added:' if saved else ':material/bookmark_add:')
         with st.popover('Download', icon=':material/download:'):
+            # Built only when tapped (on a worker thread), so the page never waits for the PDF.
+            st.download_button('Trail card for your phone (PDF)', trail_card, safe_filename(route.name, '_trail_card.pdf'),
+                               'application/pdf', key='download_trail_card', on_click='ignore', type='primary',
+                               icon=':material/phone_iphone:')
+            st.caption('Mile markers with times, elevation, climbs and sunset, sized to read on a phone. '
+                       'Save it to Files or Books to open it offline.')
             st.download_button('Trip summary (JSON)', json.dumps(report, indent=2, default=str), 'hiking_prediction.json',
                                'application/json', on_click='ignore', icon=':material/description:')
             st.download_button('Segment table (CSV)', segment_csv(prediction), 'hiking_segment_predictions.csv',
@@ -298,7 +333,10 @@ def _hero(repo, route, prediction, stats, breaks, artifact, models, mstatus, hik
         for message in extremes:
             st.badge(message, icon=':material/warning:', color='orange')
         _basis(prediction, breaks, artifact, models, mstatus, stats, include)
-        _actions(repo, route, prediction, stats, models, hike_type, direction, include, override, facts, start)
+        basis, notes = _basis_lines(prediction, breaks, mstatus, stats, include), _notes(route, prediction)
+        card = lambda: trail_card_pdf(prediction, stats, hike_type=hike_type, direction=direction,  # noqa: E731
+                                      include_breaks=include, start=start, facts=facts, basis=basis, notes=notes)
+        _actions(repo, route, prediction, stats, models, hike_type, direction, include, override, facts, start, card)
     return facts
 
 
@@ -358,9 +396,8 @@ def _details(route, prediction, stats, breaks, direction, start, route_key):
         plot(segment_figure(prediction), 'segments')
         st.dataframe(prediction.segments, hide_index=True, width='stretch')
         st.caption('Segment times exclude breaks. The CSV uses the same unrounded rows.')
-    notes = [humanize_note(n) for n in dict.fromkeys([*route.notes, *prediction.forecast.warnings])]
     with st.expander('How reliable is this estimate?', icon=':material/info:'):
-        for note in dict.fromkeys(notes):
+        for note in _notes(route, prediction):
             st.markdown(f'- {md_escape(note)}')
         st.caption('Weather, trail conditions, fatigue, navigation and pack weight can change your pace. '
                    'Past errors are not a guaranteed range for this route.')
