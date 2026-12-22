@@ -236,7 +236,7 @@ def humanize_note(note: str) -> str:
     if text.startswith('No trained model loaded'):
         return f'Estimated with the {RULE_NAME} ({RULE_DEFINITION}).'
     if text.startswith('Training range unavailable'):
-        return 'Train your pace model to check this route against the hikes you\'ve recorded.'
+        return 'Add hikes you\'ve recorded to check this route against them.'
     if text.startswith('Whole-route training range unavailable'):
         return ('None of your recorded hikes was complete enough to compare whole-route size, '
                 'so only half-mile sections were checked.')

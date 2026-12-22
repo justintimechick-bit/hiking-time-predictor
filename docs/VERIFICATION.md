@@ -52,6 +52,16 @@ recordings, processed outputs and trained models were not migrated or removed.
 
 ## Executed checks
 
+- Personal pace without a test-hike threshold (2026-12-22): the web app uses
+  the hiker's own pace model once two hikes pass the GPS quality checks, instead
+  of after ten complete held-out "test hikes" that also had to beat Naismith.
+  The coursework CLI/notebook policy is unchanged. Imports, stop corrections and
+  deletions update the pace automatically; selection changes show an in-place
+  **Update my pace** button on Dashboard and My hikes. New tests cover the
+  personal policy at 2, 3 and 9 hikes, the single-hike rejection, upgraded
+  legacy artifacts, in-place updating and update-after-delete.
+  `python -m pytest -q` — **456 passed, 6 skipped**.
+
 - Training selection follow-up (2026-10-17): My Hiking History shows each
   uploaded hike with a checkbox and **Use all uploaded data to train the models**.
   Selections save immediately; fitting still requires Train Models or Retrain

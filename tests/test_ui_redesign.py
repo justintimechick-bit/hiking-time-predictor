@@ -79,13 +79,15 @@ def test_moving_status_states_follow_saved_policy():
     assert none.state == 'none' and 'standard hiking rule' in none.headline
     ready = moving_status(ModelArtifact(), [], [{'training_enabled': True}, {'training_enabled': True, 'deleting': True}])
     assert '1 hike is ready' in ready.headline
-    learning = moving_status(_artifact('B'), rows)
-    assert learning.state == 'learning' and learning.progress == pytest.approx(0.8) and '2 to go' in learning.headline
-    assert '12 min' in learning.detail and '17 min' in learning.detail
-    assert moving_status(_artifact('B', verified=11), rows).state == 'rule_wins'
-    personal = moving_status(_artifact('B', selected=True, verified=12), rows)
-    assert personal.state == 'personal' and personal.color == 'green'
-    assert moving_status(ModelArtifact(evaluation={'eligible_hikes': 1}), rows).state == 'too_few'
+    # Two or more usable hikes: the hiker's own pace is used, however few have been checked.
+    for verified in (2, 8, 12):
+        personal = moving_status(_artifact('B', selected=True, verified=verified), rows)
+        assert personal.state == 'personal' and personal.color == 'green'
+        assert f'{verified} past hikes' in personal.headline and 'test hike' not in personal.headline
+        assert '12 min' in personal.detail and '17 min' in personal.detail
+    one = moving_status(ModelArtifact(evaluation={'eligible_hikes': 1}), rows)
+    assert one.state == 'too_few' and 'Add 1 more hike' in one.headline
+    assert moving_status(ModelArtifact(evaluation={'eligible_hikes': 3}), rows).state == 'unstable'
     assert is_stale(rows, 'b') and not is_stale(rows, 'a') and not is_stale([], 'a')
 
 
@@ -94,10 +96,13 @@ def test_break_status_states():
     assert break_status(BreakArtifact(), [{}]).state == 'unavailable'
     early = break_status(BreakArtifact(minutes_per_mile=2.5, training_hikes=3,
                                        evaluation={'minimum_evaluation_hikes': 5}), [{}])
-    assert early.state == 'early' and '2 more hikes' in early.detail
-    rate = break_status(BreakArtifact(minutes_per_mile=2.5, breaks_per_mile=0.25, mean_duration_minutes=8, training_hikes=8,
+    assert early.state == 'early' and '2.5 min stopped per mile' in early.headline and not early.detail
+    rate = break_status(BreakArtifact(minutes_per_mile=18.04, breaks_per_mile=0.25, mean_duration_minutes=8, training_hikes=8,
                                       evaluation={'metrics': [{'model': 'personal_minutes_per_mile', 'MAE_minutes': 4.9}]}), [{}])
-    assert rate.state == 'rate' and 'every 4 mi' in rate.headline and '5 min' in rate.detail
+    assert rate.state == 'rate' and 'about 18 min stopped' in rate.headline and 'one every 4 mi' in rate.headline
+    assert '5 min' in rate.detail
+    often = break_status(BreakArtifact(minutes_per_mile=3, breaks_per_mile=1.2, mean_duration_minutes=3, training_hikes=2), [{}])
+    assert 'one every mile' in often.headline
 
 
 # --- AppTest flows -----------------------------------------------------------
@@ -246,22 +251,62 @@ def test_account_page_preferences_and_export(signed_in):
 
 
 def test_trained_dashboard_and_pace_page(signed_in):
-    from test_personal_hiking import recording_with_pauses
+    from test_personal_hiking import recording
     from hiking_time_predictor.personal_hiking import preview_recording, save_recording
-    for day in (1, 2, 3):
-        save_recording(signed_in, preview_recording(recording_with_pauses(day), f'h{day}.gpx', 'day_hike'),
+    # Four recordings; h3 has a GPS gap, so three hikes pass the checks.
+    for day, minutes in ((1, 1), (2, 2), (3, 3), (4, 2)):
+        save_recording(signed_in, preview_recording(recording(day, minutes=minutes), f'h{day}.gpx', 'day_hike'),
                        training_enabled=True)
     app = AppTest.from_file(APP, default_timeout=15).run()
     goto(app, 'My pace')
-    assert app.button(key='train_models').label == 'Train my pace model'
+    assert app.button(key='train_models').label == 'Update my pace'
     app.button(key='train_models').click().run()
     assert not app.exception and not app.error
-    assert app.button(key='train_models').label == 'Retrain my pace model'
-    assert any('Trained on' in t.value for t in app.toast)
+    assert any('own pace from 3 hikes' in t.value for t in app.toast)
     goto(app, 'Dashboard')
     assert not app.exception and not app.error
-    assert _metric(app, 'Hikes recorded') == '3'
+    assert _metric(app, 'Hikes recorded') == '4'
     assert 'You vs. the standard hiking rule' in [s.value for s in app.subheader]
-    signed_in.set_training(signed_in.hikes[0]['id'], False)
+    # Estimates use the hiker's own pace, with no test-hike countdown.
+    assert any('Estimates use your own pace' in m.value for m in app.markdown)
+    assert not app.get('progress')
+    versions = len(signed_in.models())
+    signed_in.set_training(next(h['id'] for h in signed_in.hikes if h['name'] == 'h1.gpx'), False)
     app.run()
-    assert any('changed since your pace model' in w.value for w in app.warning)  # stale model is surfaced
+    assert any('changed since your pace' in w.value for w in app.warning)  # stale model is surfaced
+    # Updating happens in place, without a trip to My pace.
+    app.button(key='home_retrain').click().run()
+    assert not app.exception and not app.error
+    assert len(signed_in.models()) == versions + 2
+    assert not any('changed since your pace' in w.value for w in app.warning)
+    assert any('own pace from 2 hikes' in t.value for t in app.toast)  # two hikes are enough
+    assert any('learned from 2 past hikes' in m.value for m in app.markdown)
+
+
+def test_deleting_a_hike_updates_pace_without_a_retrain_step(signed_in):
+    from test_personal_hiking import recording
+    from hiking_time_predictor.personal_hiking import preview_recording, save_recording, train_personal_models
+    from hiking_time_predictor.trusted_models import TrustedModelCodec
+    for day, minutes in ((1, 1), (2, 2), (4, 2)):
+        save_recording(signed_in, preview_recording(recording(day, minutes=minutes), f'h{day}.gpx', 'day_hike'),
+                       training_enabled=True)
+    def delete(hike_id):
+        signed_in.hikes[:] = [h for h in signed_in.hikes if h['id'] != hike_id]
+        signed_in.segments[:] = [s for s in signed_in.segments if s['hike_id'] != hike_id]
+        signed_in.events[:] = [e for e in signed_in.events if e['hike_id'] != hike_id]
+    signed_in.delete_hike = delete
+    train_personal_models(signed_in, TrustedModelCodec('redesign-test-signing-key-' * 3))
+    versions = len(signed_in.models())
+    app = AppTest.from_file(APP, default_timeout=15).run()
+    goto(app, 'My hikes')
+    hike_id = signed_in.hikes[0]['id']
+    app.button(key='details_' + hike_id).click().run()
+    app.button(key='delete_hike').click().run()
+    app.button(key='delete_confirm').click().run()
+    assert not app.exception and not app.error
+    assert len(signed_in.models()) == versions + 2  # relearned from the two remaining hikes
+    active = [r for r in signed_in.models() if r['is_active'] and r['model_type'] == 'moving']
+    assert active[0]['training_hike_count'] == 2
+    toasts = [t.value for t in app.toast]
+    assert any(t.startswith('Deleted h1') for t in toasts)  # both queued toasts survive the reruns
+    assert any('own pace from 2 hikes' in t for t in toasts)

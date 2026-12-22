@@ -30,8 +30,16 @@ these tables and a settings/provenance JSON. It accepts explicit paths, so the
 underlying preprocessing can be reused without reading the owner's directories.
 
 `modeling` and `predictor.train_predictor` perform hike-grouped validation of
-linear regressions A/B/C against Naismith. At least ten verified complete held-out
-hikes and better whole-hike MAE are required to promote regression. `breaks`
+linear regressions A/B/C against Naismith. The offline coursework policy
+(`require_validation=True`, used by the CLI, notebook and local app) promotes a
+regression only with ten verified complete held-out hikes and better whole-hike
+MAE. The signed-in web app trains with `require_validation=False` (2026-12-22):
+a hiker's own past hikes are the evidence, so the best valid regression is used
+once two hikes pass the quality checks. Leave-one-hike-out evaluation still
+chooses between A/B/C, rejects invalid fits and reports accuracy against
+Naismith, but no longer gates use. Models saved earlier under the strict policy
+are treated the same way when loaded (in memory only; signed bytes unchanged).
+`breaks`
 extracts ordinary rests separately from movement and ambiguous time;
 `train_break_predictor` evaluates whole-hike regressions and a personal rate.
 The existing break evaluator reports MAE; it does not report RMSE. No new score

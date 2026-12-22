@@ -88,8 +88,8 @@ def performance_page(artifact, embedded=False):
         columns[0].metric("Trail segments used", number(evaluation.get("eligible_segments"), decimals=0),
                           help="Half-mile pieces of your recordings that passed the GPS quality checks.")
         columns[1].metric("Hikes used", number(evaluation.get("eligible_hikes"), decimals=0))
-        columns[2].metric("Complete test hikes", number(evaluation.get("verified_held_out_hikes"), decimals=0),
-                          help="Whole recordings that could be predicted while left out of training.")
+        columns[2].metric("Complete hikes checked", number(evaluation.get("verified_held_out_hikes"), decimals=0),
+                          help="Whole recordings predicted from your other hikes, to measure accuracy.")
         st.markdown("Average miss is the typical difference between predicted and actual moving minutes. "
                     "RMSE weighs big misses more heavily.")
         for key, title, note in (
@@ -141,9 +141,14 @@ def performance_page(artifact, embedded=False):
                  "predicted from the others; larger histories use a fixed 25% holdout. The pace model and the "
                  f"{RULE_NAME} are compared on the same hikes.")
         st.latex(r"t_{\mathrm{rule}} = 20d + 0.03g\quad\text{minutes}")
+        if evaluation.get("policy") == "personal" or artifact.selected:
+            policy = ("Your pace model is the main estimate as soon as it can be fitted to 2 or more of your hikes. "
+                      "The comparison above shows how it did against the rule on the same hikes.")
+        else:
+            policy = ("Your pace model becomes the main estimate only when it beats the rule across at least "
+                      f"{evaluation.get('minimum_validation_hikes', 10)} complete held-out hikes.")
         st.write(f"The {RULE_NAME} (Naismith's rule) is {RULE_DEFINITION}, with no allowance for descent or breaks. "
-                 "Your pace model becomes the main estimate only when it beats the rule across at least "
-                 f"{evaluation.get('minimum_validation_hikes', 10)} complete test hikes.")
+                 + policy)
         st.caption("Neighboring segments share terrain and conditions, so segment counts overstate the evidence. "
                    "Weather, footing, fatigue and pack weight are not modeled.")
         if evaluation.get("model_c_status"):

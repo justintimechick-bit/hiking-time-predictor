@@ -11,31 +11,19 @@ from .break_model import BASELINE
 from .modeling import MODEL_LABELS, NAISMITH_LABEL
 from .ui_format import MOVING_MODEL_NAMES, RULE_DEFINITION, RULE_NAME
 
-COMPLETE_HIKE_HELP = ('A complete test hike is a whole recording that passes the GPS quality checks, '
-                      'has no unresolved GPS gaps, and can be predicted while left out of training.')
-
 
 @dataclass(frozen=True)
 class MovingStatus:
-    state: str            # none | too_few | unstable | learning | rule_wins | personal
+    state: str            # none | too_few | unstable | personal
     badge: str
     color: str
     icon: str
     headline: str
     detail: str = ''
-    verified: int = 0
-    minimum: int = 10
+    hikes: int = 0
     personal_mae: float | None = None
     rule_mae: float | None = None
     rule_bias: float | None = None
-
-    @property
-    def progress(self) -> float:
-        return min(self.verified / self.minimum, 1.0) if self.minimum else 0.0
-
-    @property
-    def show_progress(self) -> bool:
-        return self.state in ('none', 'too_few', 'unstable', 'learning')
 
 
 @dataclass(frozen=True)
@@ -60,11 +48,14 @@ def selection_counts(hikes) -> tuple[int, int]:
     return sum(bool(h.get('training_enabled')) for h in usable), len(usable)
 
 
+def _plural(count, word):
+    return f'{count} {word}{"s" if count != 1 else ""}'
+
+
 def moving_status(artifact, models, hikes=()) -> MovingStatus:
-    """Which estimate Plan a hike uses for moving time, and how close the personal model is."""
+    """Which estimate Plan a hike uses for moving time, in one plain sentence."""
     evaluation = getattr(artifact, 'evaluation', None) or {}
-    minimum = int(evaluation.get('minimum_validation_hikes') or 10)
-    verified = int(evaluation.get('verified_held_out_hikes') or 0)
+    eligible = int(evaluation.get('eligible_hikes') or 0)
     rule = _metric(evaluation.get('whole_hike_metrics'), NAISMITH_LABEL)
     rule_mae = rule.get('MAE_min') if rule else None
     rule_bias = rule.get('bias_pred_minus_actual_min') if rule else None
@@ -75,66 +66,65 @@ def moving_status(artifact, models, hikes=()) -> MovingStatus:
             headline = (f'Estimates use the {RULE_NAME} ({RULE_DEFINITION}) for now. '
                         'Add hikes you\'ve recorded and the app will learn your own pace.')
         elif not selected:
-            headline = (f'You have {total} hike{"s" if total != 1 else ""}, but none is selected to learn from. '
-                        'Choose some on My hikes, then train your pace model.')
+            headline = (f'You have {_plural(total, "hike")}, but none is selected to learn from. '
+                        'Choose some on My hikes.')
         else:
             headline = (f'{selected} hike{"s are" if selected != 1 else " is"} ready. '
-                        f'Train your pace model to see how your pace compares with the {RULE_NAME}.')
-        return MovingStatus('none', headline=headline, minimum=minimum, **rule_badge)
+                        'Update your pace to base estimates on them.')
+        return MovingStatus('none', headline=headline, **rule_badge)
     model_name = getattr(artifact, 'model_name', None)
-    eligible = int(evaluation.get('eligible_hikes') or 0)
-    if model_name is None:
+    common = dict(hikes=eligible, rule_mae=rule_mae, rule_bias=rule_bias)
+    if model_name is None or getattr(artifact, 'estimator', None) is None:
         if eligible < 2:
-            return MovingStatus(
-                'too_few', headline=(f'Your pace model needs at least 2 hikes that pass the GPS quality checks '
-                                     f'and found {eligible}. Estimates use the {RULE_NAME}.'),
-                verified=verified, minimum=minimum, rule_mae=rule_mae, rule_bias=rule_bias, **rule_badge)
+            need = 2 - eligible
+            headline = (f'Add {_plural(need, "more hike")} with good GPS and estimates switch to your own pace. '
+                        f'Until then they use the {RULE_NAME}.')
+            return MovingStatus('too_few', headline=headline, **common, **rule_badge)
         return MovingStatus(
-            'unstable', headline=('Your pace model gave unrealistic times on test hikes, so estimates use the '
-                                  f'{RULE_NAME}. Add more hikes and retrain.'),
-            verified=verified, minimum=minimum, rule_mae=rule_mae, rule_bias=rule_bias, **rule_badge)
+            'unstable', headline=('Your hikes gave an unrealistic pace fit, so estimates use the '
+                                  f'{RULE_NAME} for now. Adding more hikes usually fixes this.'),
+            **common, **rule_badge)
     personal = _metric(evaluation.get('whole_hike_metrics'), MODEL_LABELS.get(model_name))
     personal_mae = personal.get('MAE_min') if personal else None
-    common = dict(verified=verified, minimum=minimum, personal_mae=personal_mae,
-                  rule_mae=rule_mae, rule_bias=rule_bias)
-    comparison = ''
+    detail = ''
     if personal_mae is not None and rule_mae is not None:
-        comparison = (f'On {personal.get("hikes", verified)} test hikes your pace model was off by about '
-                      f'{personal_mae:.0f} min on average; the {RULE_NAME} by about {rule_mae:.0f} min.')
-    if getattr(artifact, 'selected', False):
-        return MovingStatus(
-            'personal', badge='Your pace model', color='green', icon=':material/person_pin_circle:',
-            headline=f'Estimates use your personal pace model, based on {MOVING_MODEL_NAMES[model_name]}.',
-            detail=comparison, **common)
-    if verified < minimum:
-        remaining = minimum - verified
-        detail = (f'Early result: {comparison}' if comparison else '')
-        return MovingStatus(
-            'learning', badge='Learning your pace', color='blue', icon=':material/trending_up:',
-            headline=(f'Estimates use the {RULE_NAME} until your pace model has been tested on {minimum} '
-                      f'complete hikes. {verified} so far, {remaining} to go. '
-                      'Until then its estimate is shown as a preview.'),
-            detail=detail, **common)
+        checked = int(personal.get('hikes') or 0)
+        detail = (f'Predicting each of {_plural(checked, "past hike")} from the others, it was off by about '
+                  f'{personal_mae:.0f} min on average (the {RULE_NAME}: about {rule_mae:.0f} min).')
     return MovingStatus(
-        'rule_wins', badge='Standard rule fits you', color='violet', icon=':material/balance:',
-        headline=(f'Tested on {verified} of your complete hikes, the {RULE_NAME} was as accurate as your '
-                  'pace model, so estimates keep using it. Retrain after more hikes to compare again.'),
-        detail=comparison, **common)
+        'personal', badge='Your pace', color='green', icon=':material/person_pin_circle:',
+        headline=(f'Estimates use your own pace, learned from {_plural(eligible, "past hike")} '
+                  f'({MOVING_MODEL_NAMES[model_name]}).'),
+        detail=detail, personal_mae=personal_mae, **common)
 
 
 def rule_bias_sentence(status: MovingStatus) -> str:
-    """'On your test hikes the standard rule overestimated your time by 17 min on average.'"""
+    """'On your past hikes the standard rule overestimated your moving time by about 17 min.'"""
     if status.rule_bias is None or abs(status.rule_bias) < 1:
         return ''
     direction = 'overestimated' if status.rule_bias > 0 else 'underestimated'
-    return f'On your test hikes the {RULE_NAME} {direction} your moving time by about {abs(status.rule_bias):.0f} min.'
+    return f'On your past hikes the {RULE_NAME} {direction} your moving time by about {abs(status.rule_bias):.0f} min.'
+
+
+def _rate(minutes_per_mile):
+    return f'{minutes_per_mile:.0f}' if minutes_per_mile >= 10 else f'{minutes_per_mile:.1f}'
+
+
+def _rest_pattern(breaks):
+    """' Rest breaks: about one every 4 mi, typically 8 min.' or ''."""
+    count, mean = getattr(breaks, 'breaks_per_mile', None), getattr(breaks, 'mean_duration_minutes', None)
+    if not count or not mean:
+        return ''
+    spacing = round(2 / count) / 2  # nearest half mile
+    every = 'every mile' if spacing <= 1 else f'every {spacing:g} mi'
+    return f' Rest breaks: about one {every}, typically {mean:.0f} min.'
 
 
 def break_status(breaks, models) -> BreakStatus:
     """How break time is added to trip totals."""
     if not models:
         return BreakStatus('none', 'No break estimate yet', 'gray',
-                           'Break estimates appear after you train with hikes that have complete timing.')
+                           'Break estimates appear once your pace has been learned from hikes with complete timing.')
     rate = getattr(breaks, 'minutes_per_mile', None)
     hikes = int(getattr(breaks, 'training_hikes', 0) or 0)
     if rate is None:
@@ -146,24 +136,17 @@ def break_status(breaks, models) -> BreakStatus:
     selected = getattr(breaks, 'selected_model', BASELINE)
     row = _metric(evaluation.get('metrics'), selected)
     mae = row.get('MAE_minutes') if row else None
-    per_break = ''
-    count, mean = getattr(breaks, 'breaks_per_mile', None), getattr(breaks, 'mean_duration_minutes', None)
-    if count and mean:
-        per_break = f' That is roughly one stop every {1 / count:.0f} mi, typically about {mean:.0f} min.'
+    stopped = (f'about {_rate(rate)} min stopped per mile (rests, short pauses and unclear GPS time), '
+               f'from {_plural(hikes, "hike")}.{_rest_pattern(breaks)}')
+    accuracy = (f'Predicting each past hike from the others, it was off by about {mae:.0f} min per hike.'
+                if mae is not None else '')
     if hikes < minimum:
-        return BreakStatus(
-            'early', 'Personal break rate', 'blue',
-            f'From {hikes} hike{"s" if hikes != 1 else ""} you stop about {rate:.1f} min per mile, '
-            f'including short pauses.{per_break}',
-            f'{minimum - hikes} more hike{"s" if minimum - hikes != 1 else ""} will let the app check how accurate this is.',
-            minutes_per_mile=rate)
-    accuracy = f'On test hikes it was off by about {mae:.0f} min per hike.' if mae is not None else ''
+        return BreakStatus('early', 'Your break rate', 'green', f'You spend {stopped}', minutes_per_mile=rate)
     if selected == BASELINE:
-        return BreakStatus('rate', 'Personal break rate', 'green',
-                           f'You stop about {rate:.1f} min per mile, based on {hikes} hikes.{per_break}',
+        return BreakStatus('rate', 'Your break rate', 'green', f'You spend {stopped}',
                            accuracy, minutes_per_mile=rate, mae=mae)
     return BreakStatus('terrain', 'Terrain-aware breaks', 'green',
-                       f'Break time adjusts for distance and climbing, learned from {hikes} hikes.{per_break}',
+                       f'Break time adjusts for distance and climbing. On average you spend {stopped}',
                        accuracy, minutes_per_mile=rate, mae=mae)
 
 

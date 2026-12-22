@@ -64,4 +64,7 @@ def settings_page(repo, session, config):
             from .migrate_local import import_bundle
             with st.spinner('Verifying the backup and importing your recordings…'):
                 count = import_bundle(repo, archive.getvalue())
-            st.success(f'Imported {count} recordings. Train your pace model on My pace to use them.')
+            st.success(f'Imported {count} recordings.')
+            if count:
+                from .ui_nav import update_pace_button
+                update_pace_button('Update my pace with them', 'legacy_update_pace')

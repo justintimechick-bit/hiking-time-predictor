@@ -333,9 +333,9 @@ A single Streamlit Community Cloud process alone cannot host this architecture.
 - **Model rejected:** signature, owner or runtime differs. Keep signing keys
   stable and retrain after Python/scikit-learn/joblib upgrades. Do not upload
   arbitrary joblib files or disable integrity checks.
-- **Training has insufficient data:** the Naismith primary estimate is expected.
-  Two hikes can support an experimental moving fit; promotion requires the
-  existing stricter validation policy. Break estimates need eligible labeled
+- **Training has insufficient data:** with fewer than two hikes that pass the
+  quality checks, the Naismith primary estimate is expected. From two hikes the
+  personal moving fit is used. Break estimates need eligible labeled
   history. Untimed routes never become training activities. Partially timestamped recordings
   remain flagged, and existing quality filters exclude uncertain observations.
 - **Deleting hike / pending cleanup:** retry individual deletion, or have the

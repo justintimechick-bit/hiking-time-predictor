@@ -12,7 +12,7 @@ import pandas as pd
 from .break_model import BreakArtifact, train_break_predictor
 from .breaks import BreakConfig, CORRECTION_COLUMNS, NON_MOVING_TARGET, apply_break_corrections, extract_break_events, summarize_breaks
 from .gpx import ImportConfig, process_hike
-from .modeling import GEOMETRY, MODEL_FEATURES, prepare_segments
+from .modeling import GEOMETRY, MODEL_FEATURES, MODEL_LABELS, prepare_segments
 from .predictor import ModelArtifact, train_predictor
 from .trusted_models import canonical
 from .web_upload import _temporary_upload
@@ -139,7 +139,7 @@ def train_personal_models(repo, codec):
     snapshot = repo.snapshot()
     fingerprint = snapshot_fingerprint(snapshot)
     summary, segments, events, config, break_config = training_frames(snapshot, repo.user_id)
-    moving = train_predictor(segments, summary, config)
+    moving = train_predictor(segments, summary, config, require_validation=False)
     breaks, held_out = train_break_predictor(
         summarize_breaks(summary, events, break_config, target=NON_MOVING_TARGET), break_config)
     now = datetime.now(timezone.utc).isoformat()
@@ -181,7 +181,18 @@ def load_personal_models(repo, codec):
         except Exception:
             raise ValueError('A saved model file is unavailable. Check Storage permissions or retrain from My Models.') from None
         artifacts[row['model_type']] = codec.decode(contents, row, repo.user_id)
-    return artifacts['moving'], artifacts['break'], rows
+    return apply_personal_policy(artifacts['moving']), artifacts['break'], rows
+
+
+def apply_personal_policy(moving):
+    """Models saved before the personal policy kept a valid fit as a preview; use it now.
+
+    Only the in-memory copy changes. The signed bytes stay as they were.
+    """
+    if moving.estimator is not None and not moving.selected:
+        moving.selected = True
+        moving.reason = f'{MODEL_LABELS[moving.model_name]} is fitted to your past hikes.'
+    return moving
 
 
 def validate_break_edits(original, edited, config):
