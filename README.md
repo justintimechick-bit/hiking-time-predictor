@@ -66,8 +66,10 @@ The signed-in app uses top navigation (it collapses into a menu on phones):
 - **Plan a hike:** upload a planned GPX and the estimate appears immediately.
   Choose hike type, one way or out and back, and break time (your usual, custom
   or none). An optional start time adds "back around", turnaround and
-  before-sunset guidance. Save the plan, download the JSON/CSV, or copy a plain
-  trip summary to share. The last route is remembered while you switch pages.
+  before-sunset guidance. Save the plan, download the JSON/CSV or a phone-sized
+  PDF trail card (mile markers with times, elevation profile, big climbs and
+  sunset deadlines) to open offline on the trail, or copy a plain trip summary
+  to share. The last route is remembered while you switch pages.
 - **My hikes:** add GPX recordings (previewed as soon as they're chosen, with
   duplicates flagged), choose which hikes train your pace model, and open a hike
   for its map, elevation, pace and detected stops. Stop labels can be corrected
