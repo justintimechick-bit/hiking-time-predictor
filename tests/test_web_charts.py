@@ -219,3 +219,20 @@ def test_error_figure_uses_supplied_evaluation_metrics():
         assert list(trace.x) == list(metrics.model)
         np.testing.assert_allclose(trace.y, metrics[column], rtol=0, atol=0)
     pd.testing.assert_frame_equal(metrics, before)
+
+
+@pytest.mark.parametrize("direction", ["one-way", "out-and-back"])
+def test_maps_let_one_finger_scroll_the_page_on_touch_devices(untimed_gpx, direction):
+    html = trail_map(preview_upload(untimed_gpx, "planned.gpx", "day_hike", direction)).get_root().render()
+    assert "L.Browser.mobile" in html and ".dragging.disable()" in html
+    assert '"scrollWheelZoom": false' in html
+
+
+def test_plots_are_fixed_so_touch_swipes_scroll_the_page(untimed_gpx, monkeypatch):
+    from hiking_time_predictor import web_components
+    shown = []
+    monkeypatch.setattr(web_components.st, "plotly_chart", lambda figure, **kwargs: shown.append(figure))
+    web_components.plot(elevation_figure(preview_upload(untimed_gpx, "planned.gpx", "day_hike", "out-and-back")), "k")
+    layout = shown[0].layout
+    assert layout.dragmode is False
+    assert all(axis.fixedrange for axis in (layout.xaxis, layout.yaxis))

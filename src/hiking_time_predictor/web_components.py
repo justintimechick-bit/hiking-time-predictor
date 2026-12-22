@@ -22,6 +22,11 @@ def number(value, suffix="", decimals=1):
 
 
 def plot(figure, key):
+    # Touch: a draggable plot swallows one-finger swipes, so the page can't scroll past
+    # it on a phone. Fixed axes keep tap-to-inspect hovers and let swipes scroll the page.
+    figure.update_layout(dragmode=False)
+    figure.update_xaxes(fixedrange=True)
+    figure.update_yaxes(fixedrange=True)
     # theme=None keeps the forest palette and fonts set by web_charts._style.
     st.plotly_chart(figure, width="stretch", key=key, theme=None,
                     config={"displaylogo": False, "scrollZoom": False, "displayModeBar": False})
@@ -45,6 +50,10 @@ _CSS = """
   border-radius: 50%; background: #24533f; color: #fff; font-weight: 700; font-size: 0.9rem; margin-right: 0.5rem; }
 .st-key-trip_hero .stMarkdownBadge, .st-key-trip_hero [data-testid="stMarkdownBadge"] { white-space: normal; overflow: visible; text-overflow: clip; height: auto; line-height: 1.4; }
 [data-testid="stTopNavLink"]:focus-visible { outline: 2px solid #24533f; outline-offset: 2px; }
+/* iOS Safari zooms the page into any field under 16px when it is tapped, and stays zoomed. */
+@media (pointer: coarse) {
+  input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea, select { font-size: 16px !important; }
+}
 @media (max-width: 640px) {
   .block-container { padding-left: 1rem; padding-right: 1rem; }
   .st-key-trip_hero [data-testid="stMetricValue"] { font-size: 2.3rem; }

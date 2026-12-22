@@ -17,6 +17,12 @@ from .routes import Route, gpx_route
 
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+# Passed as st.file_uploader(type=...). None on purpose: a type list becomes the
+# input's accept=".gpx", and iOS/iPadOS have no system file type for .gpx, so the
+# Files picker greys every GPX file out. The server checks names and XML instead.
+GPX_UPLOAD_TYPES = None
+# Safari can save a downloaded GPX as "route.gpx.xml" or "route.xml".
+GPX_SUFFIXES = (".gpx", ".xml")
 
 
 def _safe_upload_name(filename: str) -> str:
@@ -25,9 +31,10 @@ def _safe_upload_name(filename: str) -> str:
     # Browser filenames are normally basenames; handle both path separators
     # explicitly so supplied paths can never escape the temporary directory.
     basename = filename.replace("\\", "/").rsplit("/", 1)[-1]
-    if Path(basename).suffix.lower() != ".gpx":
+    if Path(basename).suffix.lower() not in GPX_SUFFIXES:
         raise ValueError("Upload a .gpx file.")
-    stem = re.sub(r"[^\w .()-]", "_", Path(basename).stem).strip(" ._")[:100]
+    stem = re.sub(r"\.gpx$", "", Path(basename).stem, flags=re.IGNORECASE)
+    stem = re.sub(r"[^\w .()-]", "_", stem).strip(" ._")[:100]
     return f"{stem or 'uploaded-trail'}.gpx"
 
 

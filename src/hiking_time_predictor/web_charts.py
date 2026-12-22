@@ -2,6 +2,7 @@
 
 from html import escape
 
+from branca.element import MacroElement, Template
 import folium
 import numpy as np
 import plotly.graph_objects as go
@@ -38,14 +39,32 @@ def _style(figure, height=350):
     return figure
 
 
+class _TouchFriendly(MacroElement):
+    """On phones and tablets, one finger scrolls the page and two fingers pinch-zoom the map.
+
+    Leaflet's default one-finger pan traps page scrolling on a map that fills a phone's
+    width. Dropping that handler also relaxes Leaflet's touch-action to ``pan-x pan-y``.
+    """
+    _template = Template(
+        "{% macro script(this, kwargs) %}"
+        "if (L.Browser.mobile) { {{ this._parent.get_name() }}.dragging.disable(); }"
+        "{% endmacro %}")
+
+
+def _base_map(coordinates):
+    result = folium.Map(location=coordinates.mean().tolist(), tiles="OpenStreetMap",
+                        control_scale=True, prefer_canvas=True, scroll_wheel_zoom=False)
+    _TouchFriendly().add_to(result)
+    return result
+
+
 def trail_map(route):
     """Draw each connected section separately, including both out-and-back legs."""
     profile = route.profile
     if profile.empty:
         raise ValueError("A GPX profile is required to draw the trail map.")
     coordinates = profile[["latitude", "longitude"]]
-    result = folium.Map(location=coordinates.mean().tolist(), tiles="OpenStreetMap",
-                        control_scale=True, prefer_canvas=True)
+    result = _base_map(coordinates)
     for (leg, _), section in profile.groupby(["leg", "section_index"], sort=False):
         returning = leg == "return"
         folium.PolyLine(
@@ -312,8 +331,7 @@ def recording_map(points, stops=None):
     coordinates = valid[["latitude", "longitude"]].dropna()
     if coordinates.empty:
         raise ValueError("A GPX track with coordinates is required to draw the map.")
-    result = folium.Map(location=coordinates.mean().tolist(), tiles="OpenStreetMap",
-                        control_scale=True, prefer_canvas=True)
+    result = _base_map(coordinates)
     groups = valid.groupby(["track_index", "track_segment_index"], sort=False) \
         if {"track_index", "track_segment_index"} <= set(valid) else [(None, valid)]
     for _, section in groups:

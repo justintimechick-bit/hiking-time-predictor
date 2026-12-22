@@ -74,6 +74,19 @@ def test_upload_filename_is_safe_and_preserves_fallback_name(untimed_gpx, monkey
     assert not observed[0].parent.exists()
 
 
+@pytest.mark.parametrize("filename", ["Ridge loop.gpx.xml", "Ridge loop.xml", "Ridge loop.GPX.XML"])
+def test_safari_xml_download_names_are_accepted_as_gpx(untimed_gpx, filename):
+    # Safari may append or substitute .xml when saving a GPX download on iPhone.
+    assert web_upload._safe_upload_name(filename) == "Ridge loop.gpx"
+    assert preview_upload(untimed_gpx, filename, "day_hike").name == "Ridge loop"
+
+
+def test_uploaders_send_no_accept_filter_that_greys_out_gpx_on_ios():
+    assert web_upload.GPX_UPLOAD_TYPES is None
+    with pytest.raises(ValueError, match=r"\.gpx"):
+        preview_upload(b"<gpx/>", "IMG_0001.HEIC", "day_hike")
+
+
 def test_named_gpx_retains_its_route_name(untimed_gpx):
     named = untimed_gpx.replace(b"<rte>", b"<rte><name>The ridge trail</name>")
     assert preview_upload(named, "irrelevant.gpx", "backpacking").name == "The ridge trail"
