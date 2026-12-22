@@ -1,5 +1,24 @@
 # Verification and change inventory
 
+## Mobile (iPhone) review — 2026-12-22
+
+- **GPX uploads from the iPhone Files app.** `st.file_uploader(type=['gpx'])` set
+  `accept=".gpx"`; iOS has no system file type for GPX, so the picker greyed out every
+  GPX file. Both GPX uploaders now send no `accept` filter (`GPX_UPLOAD_TYPES`), and
+  the server still requires a `.gpx` name and valid GPX XML. Safari's `.gpx.xml` and
+  `.xml` download names are accepted.
+- **Sign-in survives switching apps.** `server.disconnectedSessionTTL = 1800` keeps a
+  session whose websocket iOS closed (e.g. while fetching a GPX in another app) for
+  30 minutes instead of 2, so the tab reconnects signed in.
+- **Scrolling past maps and charts.** On touch devices, one finger scrolls the page
+  and two fingers pinch-zoom the map. Plotly axes are fixed; taps still show values.
+  Mouse-wheel zoom on maps is off; use the +/− buttons.
+- **No zoom-on-focus.** Inputs are 16px on touch devices so iOS doesn't zoom in.
+- Checked in Playwright WebKit with iPhone 13 emulation against the signed-in UI and
+  the in-memory test repository: every page, GPX import, training, and planning. No
+  horizontal overflow and no page errors. Still manual: the real Files picker,
+  Google sign-in on an iPhone, and returning to Safari after a few minutes away.
+
 ## Community Cloud publication preparation — 2026-10-21
 
 The current release adds single-process `AUTH_MODE=streamlit` Google ID-token

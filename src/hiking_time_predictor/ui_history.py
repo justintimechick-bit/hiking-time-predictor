@@ -15,6 +15,7 @@ from .ui_format import (CLASSIFICATION_LABELS, HIKE_TYPE_LABELS, clock, feet, fl
 from .ui_nav import flash, nav_button
 from .web_charts import history_elevation_figure, history_pace_figure, recording_map
 from .web_components import duration, plot
+from .web_upload import GPX_UPLOAD_TYPES
 
 MAX_PREVIEW_FILES = 20
 MAX_PREVIEW_BYTES = 60 * 1024 * 1024
@@ -86,7 +87,7 @@ def _import_section(repo, existing, profile):
             default=preferred if preferred in HIKE_TYPE_CHOICES else 'unknown', required=True, key='history_hike_type',
             help='Applies to every file in this batch. Hike type helps when you record both day hikes and backpacking trips.')
         hike_type = None if choice in (None, 'unknown') else choice
-        files = st.file_uploader('Completed hike recordings', type=['gpx'], accept_multiple_files=True,
+        files = st.file_uploader('Completed hike recordings', type=GPX_UPLOAD_TYPES, accept_multiple_files=True,
                                  key=_uploader_key(), label_visibility='collapsed', max_upload_size=20)
         upload_key = (tuple((f.name, hashlib.sha256(f.getvalue()).hexdigest()) for f in files), hike_type,
                       repr(config), repr(break_config))

@@ -15,7 +15,7 @@ from .ui_format import (DIRECTION_LABELS, HIKE_TYPE_LABELS, RULE_DEFINITION, RUL
 from .ui_nav import flash, nav_button
 from .web_charts import elevation_figure, segment_csv, segment_figure, time_along_route_figure, trail_map
 from .web_components import duration, plot
-from .web_upload import predict_upload, preview_upload, trip_statistics
+from .web_upload import GPX_UPLOAD_TYPES, predict_upload, preview_upload, trip_statistics
 
 BREAK_MODES = ('usual', 'custom', 'none')
 BREAK_MODE_LABELS = {'usual': 'My usual', 'custom': 'Custom', 'none': 'None'}
@@ -44,7 +44,7 @@ def _prefill_breaks():
 
 def _route_input():
     """(filename, bytes) of the route to plan, or None. Remembers the last route across pages."""
-    uploaded = st.file_uploader('Planned route (GPX)', type=['gpx'], key='planned_gpx', max_upload_size=20,
+    uploaded = st.file_uploader('Planned route (GPX)', type=GPX_UPLOAD_TYPES, key='planned_gpx', max_upload_size=20,
                                 help=GPX_HELP, on_change=_on_route_change)
     if uploaded is not None:
         return uploaded.name, uploaded.getvalue()

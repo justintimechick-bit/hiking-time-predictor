@@ -36,6 +36,10 @@ maxUploadSize = 100
 runOnSave = true
 enableXsrfProtection = true
 enableCORS = true
+# iOS Safari closes the websocket whenever the user switches apps (e.g. to Files
+# or AllTrails to fetch a GPX). Sign-in lives only in the server session, so keep
+# a disconnected session for 30 minutes instead of Streamlit's 2 so it reconnects.
+disconnectedSessionTTL = 1800
 
 [client]
 showErrorDetails = false
