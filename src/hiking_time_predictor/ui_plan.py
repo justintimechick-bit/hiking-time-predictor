@@ -7,9 +7,10 @@ import streamlit as st
 from streamlit_folium import st_folium
 
 from .cloud_repository import private_request_message
-from .gpx import FEET_PER_METER, distance_meters
+from .gpx import FEET_PER_METER
 from .model_status import moving_status
 from .solar import sunset
+from .splits import SPLIT_LABELS, SPLIT_MODES, ends_near_start, split_choice, split_parts
 from .trail_card import trail_card_pdf
 from .ui_format import (DIRECTION_LABELS, HIKE_TYPE_LABELS, RULE_DEFINITION, RULE_NAME, clock, feet,
                         humanize_note, md_escape, method_name, miles, pace, route_extremes, safe_filename)
@@ -60,7 +61,8 @@ def _route_input():
                     '- **Gaia GPS / CalTopo / onX:** draw or open a route → *Export* → GPX.\n'
                     '- **Komoot:** open a tour → ⋯ → *Download GPX*.\n'
                     'For an out-and-back trail, a file with just the way out is fine: choose *Out and back* '
-                    'and the app adds the return.')
+                    'and the app adds the return. A file with the whole round trip works too: keep *One way* '
+                    'and split the hike at the summit or turnaround to see each part\'s time.')
     return None
 
 
@@ -170,17 +172,22 @@ def _daylight_badge(facts):
                  icon=':material/dark_mode:', color='red')
 
 
-def _plan_text(route, stats, hike_type, direction, facts, start):
+def _plan_text(route, stats, hike_type, direction, facts, start, split=None):
     lines = [route.name,
              f"{miles(stats['distance_miles'])} · ↑{feet(stats['elevation_gain_ft'])} · "
              f"{DIRECTION_LABELS[direction].lower()} · {HIKE_TYPE_LABELS[hike_type].lower()}",
              f"Estimate: {duration(stats['moving_minutes'])} moving + {duration(stats['break_minutes'])} breaks "
              f"= {duration(stats['total_minutes'])}"]
+    for part in (split or {}).get('parts', []):
+        lines.append(f"{part['name']}: {duration(part['total_minutes'])} ({miles(part['distance_miles'])}, "
+                     f"↑{feet(part['elevation_gain_ft'])} ↓{feet(part['elevation_loss_ft'])})")
     if start is not None:
         lines.append(f"Start {clock(start)} on {start.strftime('%a %b')} {start.day} → back around "
                      f"{_when(facts['finish'], start)}")
         if facts.get('turnaround'):
             lines.append(f"Turnaround around {_when(facts['turnaround'], start)}")
+        elif split:
+            lines.append(f"{split['place'].capitalize()} around {_when(split['reach'], start)}")
         if facts.get('sunset') and not facts.get('days_later'):
             lines.append(f"Sunset {clock(facts['sunset'])}")
     return '\n'.join(lines)
@@ -227,13 +234,17 @@ def _notes(route, prediction):
 
 
 def _actions(repo, route, prediction, stats, models, hike_type, direction, include, override, facts, start,
-             trail_card):
+             trail_card, split=None):
     report = {'route_name': route.name, 'method': prediction.forecast.label, 'hike_type': hike_type,
               'direction': direction, **stats,
               'model_versions': [{'id': r['id'], 'type': r['model_type'], 'trained_at': r['trained_at']} for r in models]}
     if start is not None:
         report['planned_start'] = start.isoformat()
         report['expected_finish'] = facts['finish'].isoformat()
+    if split:
+        report['split'] = {'mile': split['mile'], 'parts': split['parts']}
+        if start is not None:
+            report['split']['reach'] = split['reach'].isoformat()
     by_type = {r['model_type']: r['id'] for r in models}
     row = {'moving_model_version_id': by_type.get('moving'), 'break_model_version_id': by_type.get('break'),
            'route_name': route.name[:250], 'distance_miles': stats['distance_miles'],
@@ -242,7 +253,7 @@ def _actions(repo, route, prediction, stats, models, hike_type, direction, inclu
            'predicted_break_time_min': stats['break_minutes'] if stats['break_estimate_available'] or override or not include else None,
            'predicted_total_time_min': stats['total_minutes'], 'details': report}
     save_key = (st.session_state.get('prediction_key'), round(stats['break_minutes'], 3), include, override,
-                start.isoformat() if start is not None else None)
+                start.isoformat() if start is not None else None, split['mile'] if split else None)
     saved = st.session_state.get('saved_plan_key') == save_key
     with st.container(horizontal=True, gap='small', key='trip_actions'):
         clicked = st.button('Saved' if saved else 'Save to my plans', key='save_plan', type='primary', disabled=saved,
@@ -260,7 +271,8 @@ def _actions(repo, route, prediction, stats, models, hike_type, direction, inclu
                                'text/csv', key='download', on_click='ignore', icon=':material/table:')
         with st.popover('Share plan', icon=':material/share:'):
             st.caption('Copy this and send it to someone who\'ll check on you if you\'re late.')
-            st.code(_plan_text(route, stats, hike_type, direction, facts, start), language=None, wrap_lines=True)
+            st.code(_plan_text(route, stats, hike_type, direction, facts, start, split), language=None,
+                    wrap_lines=True)
     if clicked:
         _save(repo, row, save_key)
     if st.session_state.get('trail_save_error'):
@@ -301,7 +313,7 @@ def _basis(prediction, breaks, artifact, models, mstatus, stats, include):
 
 
 def _hero(repo, route, prediction, stats, breaks, artifact, models, mstatus, hike_type, direction,
-          include, override, start):
+          include, override, start, route_key=None):
     facts = _timing(prediction, stats, start, direction)
     with st.container(border=True, key='trip_hero'):
         st.subheader(md_escape(route.name), anchor=False)
@@ -328,6 +340,7 @@ def _hero(repo, route, prediction, stats, breaks, artifact, models, mstatus, hik
             st.caption(f":material/u_turn_left: Turn around by {_when(facts['turnaround'], start)} "
                        'to keep this pace.')
         _daylight_badge(facts)
+        split = _split(prediction, stats, start, route_key)
         extremes = route_extremes({'distance_miles': stats['distance_miles'] / (2 if direction == 'out-and-back' else 1),
                                    'elevation_gain_ft': stats['elevation_gain_ft']}, artifact.route_ranges or {})
         for message in extremes:
@@ -335,23 +348,67 @@ def _hero(repo, route, prediction, stats, breaks, artifact, models, mstatus, hik
         _basis(prediction, breaks, artifact, models, mstatus, stats, include)
         basis, notes = _basis_lines(prediction, breaks, mstatus, stats, include), _notes(route, prediction)
         card = lambda: trail_card_pdf(prediction, stats, hike_type=hike_type, direction=direction,  # noqa: E731
-                                      include_breaks=include, start=start, facts=facts, basis=basis, notes=notes)
-        _actions(repo, route, prediction, stats, models, hike_type, direction, include, override, facts, start, card)
-    return facts
+                                      include_breaks=include, start=start, facts=facts, basis=basis, notes=notes,
+                                      split=split)
+        _actions(repo, route, prediction, stats, models, hike_type, direction, include, override, facts, start, card,
+                 split)
+    return split
 
 
-def _loops_back(route):
-    outbound = route.profile.loc[route.profile.leg.eq('outbound')] if 'leg' in route.profile else route.profile
-    if len(outbound) < 2:
-        return False
-    first, last = outbound.iloc[0], outbound.iloc[-1]
-    try:
-        return distance_meters(first.latitude, first.longitude, last.latitude, last.longitude) < 150
-    except ValueError:
-        return False
+def _split(prediction, stats, start, route_key):
+    """Times for each part of the hike, e.g. up to the summit and back down. None when not split."""
+    route = prediction.route
+    if route.direction == 'out-and-back':
+        choice = split_choice(prediction, 'far')
+    else:
+        mode = st.segmented_control(
+            'Split the hike', SPLIT_MODES, format_func=SPLIT_LABELS.get, required=True, key='trail_split',
+            default='high' if ends_near_start(route) else 'none',
+            help='See how long each part takes, such as getting up the mountain and getting back down. '
+                 'Turnaround is the point farthest from the start. Breaks are spread in proportion to moving time.')
+        mode = mode or 'none'
+        if mode == 'none':
+            return None
+        total = float(stats['distance_miles'])
+        mile = None
+        if mode == 'mile':
+            if total < 0.3:
+                st.caption('This route is too short to split.')
+                return None
+            digest = hashlib.sha256(repr(route_key).encode()).hexdigest()[:16]
+            mile = st.slider('Split at mile', 0.1, round(total - 0.1, 1), value=round(total / 2, 1), step=0.1,
+                             key=f'trail_split_mile_{digest}', format='%.1f mi')
+        choice = split_choice(prediction, mode, mile)
+        if choice is None:
+            where = 'high point' if mode == 'high' else 'turnaround'
+            st.caption(f'This route\'s {where} is at its start or finish, so there\'s nothing to split there. '
+                       'Try another split point.')
+            return None
+    mile, names, place = choice
+    parts = split_parts(prediction, stats, mile, names)
+    split = {'mile': mile, 'parts': parts, 'place': place}
+    if start is not None:
+        split['reach'] = _clock_after(start, parts[0]['end_min'])
+    with st.container(horizontal=True, gap='small', key='trip_split'):
+        for index, part in enumerate(parts):
+            with st.container(border=True, width=260):
+                st.metric(part['name'], duration(part['total_minutes']),
+                          help='Moving time plus this part\'s share of breaks.')
+                st.caption(f"{miles(part['distance_miles'])} · ↑{feet(part['elevation_gain_ft'])} · "
+                           f"↓{feet(part['elevation_loss_ft'])}  \n{duration(part['moving_minutes'])} moving"
+                           + (f" + {duration(part['break_minutes'])} breaks" if part['break_minutes'] >= 0.5 else ''))
+                if start is not None and index == 0 and route.direction == 'one-way':
+                    st.caption(f":material/flag: At {place} around {_when(split['reach'], start)}")
+    return split
 
 
-def _details(route, prediction, stats, breaks, direction, start, route_key):
+def _clock_after(start, minutes):
+    utc = start.astimezone(timezone.utc) if start.tzinfo else start
+    moment = utc + timedelta(minutes=minutes)
+    return moment.astimezone(start.tzinfo) if start.tzinfo else moment
+
+
+def _details(route, prediction, stats, breaks, direction, start, route_key, split=None):
     st.subheader('Route', anchor=False)
     st_folium(trail_map(route), height=400, use_container_width=True, returned_objects=[],
               key='trail_' + hashlib.sha256(repr(route_key).encode()).hexdigest()[:16])
@@ -359,6 +416,10 @@ def _details(route, prediction, stats, breaks, direction, start, route_key):
                if direction == 'out-and-back' else 'Green marks the start and the blue flag the finish.')
     elevation = elevation_figure(route)
     elevation.update_layout(height=280, showlegend=direction == 'out-and-back')
+    marker = split if split and direction == 'one-way' else None
+    if marker:
+        elevation.add_vline(x=marker['mile'], line_dash='dash', line_color='#ba852b',
+                            annotation_text='Split', annotation_position='top left')
     plot(elevation, 'elevation')
     forecast = prediction.break_forecast
     predicted = forecast.predicted_minutes if forecast else None
@@ -391,7 +452,11 @@ def _details(route, prediction, stats, breaks, direction, start, route_key):
             st.caption('Moving time only. In the CSV, predicted_time_min is the estimate shown above and '
                        'naismith_time_min is the standard hiking rule.')
     with st.expander('Segment-by-segment breakdown', icon=':material/stacked_line_chart:'):
-        plot(time_along_route_figure(prediction, start), 'time_along')
+        along = time_along_route_figure(prediction, start)
+        if marker:
+            along.add_vline(x=marker['mile'], line_dash='dash', line_color='#ba852b',
+                            annotation_text='Split', annotation_position='top left')
+        plot(along, 'time_along')
         st.caption('Estimated moving time along the route' + (', shown as clock time from your start.' if start else '.'))
         plot(segment_figure(prediction), 'segments')
         st.dataframe(prediction.segments, hide_index=True, width='stretch')
@@ -441,12 +506,13 @@ def trail_page(repo, artifact, breaks, models, *, profile=None, model_error=None
         st.session_state.update(cloud_route=route, cloud_route_key=key, prediction=prediction, prediction_key=key,
                                 trail_upload=(name, contents))
     route, prediction = st.session_state['cloud_route'], st.session_state['prediction']
-    if direction == 'out-and-back' and _loops_back(route):
+    if direction == 'out-and-back' and ends_near_start(route):
         st.warning('This route already ends where it starts. If it\'s a loop or a full round trip, choose One way '
-                   'so the distance isn\'t doubled.', icon=':material/sync_problem:')
+                   'so the distance isn\'t doubled, then split the hike at the high point or turnaround.',
+                   icon=':material/sync_problem:')
     stats = trip_statistics(prediction, include_predicted_breaks=include,
                             manual_break_minutes=allowance if override and include else None)
     start = _start_datetime(start_day, start_time, st.context.timezone)
-    _hero(repo, route, prediction, stats, breaks, artifact, models, mstatus, hike_type, direction,
-          include, override, start)
-    _details(route, prediction, stats, breaks, direction, start, key)
+    split = _hero(repo, route, prediction, stats, breaks, artifact, models, mstatus, hike_type, direction,
+                  include, override, start, key)
+    _details(route, prediction, stats, breaks, direction, start, key, split)

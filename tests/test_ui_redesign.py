@@ -191,6 +191,38 @@ def test_plan_predicts_on_upload_with_break_modes_start_time_and_save(signed_in)
     assert app.button(key='save_plan').disabled and app.button(key='save_plan').label == 'Saved'
 
 
+ROUND_TRIP = (b'<gpx><rte><name>Summit</name>' + b''.join(
+    b'<rtept lat="37.8" lon="%.4f"><ele>%d</ele></rtept>' % (lon, ele)
+    for lon, ele in [(-122.5, 100), (-122.49, 300), (-122.48, 500), (-122.49, 300), (-122.5, 100)]) + b'</rte></gpx>')
+
+
+def test_plan_splits_a_round_trip_file_at_the_summit(signed_in):
+    from hiking_time_predictor.web_components import duration
+    app = AppTest.from_file(APP, default_timeout=15).run()
+    goto(app, 'Plan a hike')
+    app.file_uploader(key='planned_gpx').set_value(('summit.gpx', ROUND_TRIP, 'application/gpx+xml')).run()
+    assert not app.exception and not app.error
+    # A file that ends where it starts is split at the high point by default.
+    assert app.segmented_control(key='trail_split').value == 'high'
+    up, down = _metric(app, 'Up to the high point'), _metric(app, 'Back down')
+    total = app.session_state['prediction'].forecast.moving_minutes
+    assert up != down and duration(total) == _metric(app, 'Estimated total trip')
+
+    app.time_input(key='trail_start').set_value(time(8, 0)).run()
+    assert any('At the high point around' in c.value for c in app.caption)
+    app.segmented_control(key='trail_split').set_value('mile').run()
+    slider = next(s for s in app.slider if s.label == 'Split at mile')
+    slider.set_value(1.0).run()
+    assert not app.exception and any(m.label == 'Start to mile 1.0' for m in app.metric)
+
+    app.button(key='save_plan').click().run()
+    split = signed_in.saved[0]['details']['split']
+    assert split['mile'] == 1.0 and [p['name'] for p in split['parts']] == ['Start to mile 1.0', 'Mile 1.0 to the finish']
+    app.segmented_control(key='trail_split').set_value('none').run()
+    assert not any(m.label == 'Start to mile 1.0' for m in app.metric)
+    assert app.button(key='save_plan').label == 'Save to my plans'  # a different split is a different plan
+
+
 def test_plan_trail_card_download_builds_a_pdf_from_the_shown_plan(signed_in, monkeypatch):
     import streamlit
     built = []

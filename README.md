@@ -70,6 +70,10 @@ The signed-in app uses top navigation (it collapses into a menu on phones):
   PDF trail card (mile markers with times, elevation profile, big climbs and
   sunset deadlines) to open offline on the trail, or copy a plain trip summary
   to share. The last route is remembered while you switch pages.
+  **Split the hike** to see each part's time, for example up to the summit and
+  back down: split at the high point, the turnaround (farthest from the start)
+  or any mile. A file that already ends where it starts is split at the high
+  point by default; out-and-back plans show the way out and the way back.
 - **My hikes:** add GPX recordings (previewed as soon as they're chosen, with
   duplicates flagged), choose which hikes train your pace model, and open a hike
   for its map, elevation, pace and detected stops. Stop labels can be corrected
@@ -107,7 +111,10 @@ new users receive the labeled baseline. Break estimates use only personal
 eligible history and are unavailable when that evidence is absent.
 
 Planned routes need elevations but do not need timestamps. For out-and-back,
-upload the outbound leg only; the return geometry is predicted separately.
+upload the outbound leg only; the return geometry is predicted separately. A
+file with the whole round trip works too: plan it as one way and split it.
+Split times come from the same segment predictions, with breaks spread in
+proportion to moving time, so the parts add up to the trip total.
 Weather, footing, fatigue and pack weight are not modeled. Predictions are
 estimates, not guaranteed arrival times.
 
