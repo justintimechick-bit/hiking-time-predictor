@@ -59,8 +59,8 @@ def _marker_step(distance):
     return 0.5 if distance <= 8 else 1.0 if distance <= 40 else 2.0
 
 
-def mile_markers(prediction, stats, start=None, step=None):
-    """Rows for the mile-by-mile table: start, regular markers, high point, turnaround, finish.
+def mile_markers(prediction, stats, start=None, step=None, split_mile=None):
+    """Rows for the mile-by-mile table: start, regular markers, high point, turnaround, split, finish.
 
     ``elapsed_min`` includes breaks spread in proportion to moving time, so the
     finish row matches the plan page's total and "back around" time.
@@ -82,6 +82,9 @@ def mile_markers(prediction, stats, start=None, step=None):
         high = float(profile['distance'][int(np.argmax(profile['elevation']))])
         if all(abs(high - mile) > 0.1 for mile in special):
             special[high] = 'high point'
+    # A split at the high point or turnaround is already listed there.
+    if split_mile is not None and all(abs(split_mile - mile) > 0.1 for mile in special):
+        special[float(split_mile)] = 'split'
     stops = dict(special)
     for mile in np.arange(step, total_distance, step):
         if all(abs(mile - other) > 0.05 for other in special):
@@ -291,13 +294,24 @@ def _daylight(prediction, start, facts):
     return sunrise, f'{duration(-margin)} after sunset: bring a headlamp', BAD
 
 
-def _timing(card, rows, stats, start, facts, prediction):
+def _parts(card, split, start):
+    """Each part of a split hike: its time, distance and climbing, and when you reach the split."""
+    for index, part in enumerate(split['parts']):
+        note = f"{miles(part['distance_miles'])} · ↑{feet(part['elevation_gain_ft'])} ↓{feet(part['elevation_loss_ft'])}"
+        if start is not None and index == 0:
+            note += f" · there by {_when(split['reach'], start)}"
+        card.row(part['name'], duration(part['total_minutes']), color=GOLD if index == 0 else FOREST, note=note)
+
+
+def _timing(card, rows, stats, start, facts, prediction, split=None):
     card.heading('Timing')
     turn = next((row for row in rows if row['kind'] == 'turnaround'), None)
     if start is None:
         card.paragraph('Add a start time on the plan page to get a clock time for every mile marker, '
                        'your turnaround and how you finish against sunset.', 9, color=MUTED)
-        if turn:
+        if split:
+            _parts(card, split, start)
+        elif turn:
             card.row('Turn around after', duration(turn['elapsed_min']), color=GOLD)
         card.row('Back after' if turn else 'Finish after', duration(stats['total_minutes']), color=FOREST)
         return
@@ -305,6 +319,8 @@ def _timing(card, rows, stats, start, facts, prediction):
     if facts.get('turnaround'):
         card.row('Turn around by', _when(facts['turnaround'], start), color=GOLD)
     card.row('Back around', _when(facts['finish'], start), color=FOREST)
+    if split:
+        _parts(card, split, start)
     if not facts.get('sunset'):
         return
     sunrise, note, tone = _daylight(prediction, start, facts)
@@ -361,9 +377,9 @@ def _elevation_chart(card, prediction, rows, height=2.3):
         axes.fill_between(profile['distance'][mask], profile['elevation'][mask], floor,
                           color=FOREST, alpha=0.07, linewidth=0)
     for row in rows:
-        if row['kind'] == 'turnaround':
+        if row['kind'] in ('turnaround', 'split'):
             axes.axvline(row['mile'], color=GOLD, linestyle='--', linewidth=1)
-            axes.annotate('Turn', (row['mile'], 1), xycoords=('data', 'axes fraction'), xytext=(2, -9),
+            axes.annotate('Turn' if row['kind'] == 'turnaround' else 'Split', (row['mile'], 1), xycoords=('data', 'axes fraction'), xytext=(2, -9),
                           textcoords='offset points', fontsize=7, color=GOLD)
     high = int(np.argmax(profile['elevation']))
     axes.plot(profile['distance'][high], profile['elevation'][high], marker='^', color=GOLD, markersize=6)
@@ -387,7 +403,7 @@ def _elevation_chart(card, prediction, rows, height=2.3):
 _COLUMNS = (('Mile', MARGIN + 0.05, 'left'), ('Elev ft', 1.35, 'right'), ('Up', 1.85, 'right'),
             ('Down', 2.35, 'right'), ('Time in', 2.87, 'right'))
 _TAGS = {'start': ('START', FOREST), 'finish': ('FINISH', FOREST), 'turnaround': ('TURNAROUND', GOLD),
-         'high point': ('HIGH POINT', GOLD)}
+         'high point': ('HIGH POINT', GOLD), 'split': ('SPLIT', GOLD)}
 
 
 def _table_header(card, start):
@@ -464,11 +480,12 @@ def _largest(found, count):
 
 
 def trail_card_pdf(prediction, stats, *, hike_type, direction, include_breaks=True, start=None, facts=None,
-                   basis=(), notes=(), generated=None) -> bytes:
+                   basis=(), notes=(), generated=None, split=None) -> bytes:
     """PDF bytes for a planned hike: overview, timing, elevation, mile markers, climbs and notes.
 
     ``facts`` are the plan page's timing facts (finish, turnaround, sunset, margin)
     and are required with ``start``. ``basis`` and ``notes`` are plain sentences.
+    ``split`` is the plan page's split (mile, parts and, with a start, ``reach``).
     """
     from matplotlib.backends.backend_pdf import PdfPages
 
@@ -476,13 +493,15 @@ def trail_card_pdf(prediction, stats, *, hike_type, direction, include_breaks=Tr
     if start is not None and 'finish' not in facts:
         raise ValueError('Timing facts are required with a planned start.')
     route = prediction.route
-    rows = mile_markers(prediction, stats, start)
+    if split and start is not None and 'reach' not in split:
+        raise ValueError('The split arrival time is required with a planned start.')
+    rows = mile_markers(prediction, stats, start, split_mile=split['mile'] if split else None)
     generated = generated or datetime.now().astimezone()
 
     card = _Card()
     _title(card, route, stats, hike_type, direction, start)
     _summary(card, stats, include_breaks)
-    _timing(card, rows, stats, start, facts, prediction)
+    _timing(card, rows, stats, start, facts, prediction, split)
     _route_stats(card, prediction, stats)
     _elevation_chart(card, prediction, rows)
     _table(card, rows, start)
